@@ -1,6 +1,8 @@
 # HPC Job Monitor
 
-I built this desktop monitor at Imperial College London to see which simulation jobs were running, which were waiting and which had left the queue. It reads `qstat` over SSH, looks up the working directory of each new job with `qstat -f`, and keeps the last known queue between sessions.
+While I was at Imperial College London, I ran simulations on the college’s computing cluster. To see whether a simulation had started, I’d log in over SSH and run `qstat`. Once the job left the queue, it disappeared from that list altogether.
+
+I wrote this desktop app so I could leave it running while I worked on something else. It shows me which jobs are queued, which are running and which have left the queue. I use `qstat -f` to get the directory I launched each job from, which is particularly useful when several runs have the same name.
 
 ### Try it offline
 
@@ -10,11 +12,11 @@ python3 job_monitor_keyboard_interactive.py --demo
 python3 -m unittest -v test_monitor
 ```
 
-The demo and tests use only the Python standard library. Both launchers run the same fictional example without opening a socket, displaying notifications or reading previous jobs. With Tk installed, `python3 job_monitor_local.py --preview` also opens a read-only sample window.
+Both scripts use the same two fictional jobs. You can run the demo and tests with the Python standard library alone. They won’t connect to a cluster, send notifications or read your job history. If you have Tk installed, run `python3 job_monitor_local.py --preview` to open the sample window.
 
 ![Fictional jobs from the offline example](queue.svg)
 
-The key distinction is between an empty queue and a failed check. Here is the output from the demo.
+Watch what happens when the second check fails.
 
 ```text
 Running: 2 active, 0 finished
@@ -23,7 +25,9 @@ Error: 2 active, 0 finished
 Empty: 0 active, 2 finished
 ```
 
-If SSH or the scheduler reports a failure, monitoring stops and the last valid queue stays intact. A successful empty result moves the previously observed jobs into history. “Finished” means the job left the queue. A failed or cancelled job can also disappear, and jobs that come and go between polls will be missed.
+Both jobs stay on the list after the error. Only when the scheduler returns a valid empty queue do they move into history. On a real connection, the monitor stops after a failed check and keeps the last queue it could read. You can restart it once the connection is working again.
+
+“Finished” means the job left the queue. It may have succeeded, failed or been cancelled. The monitor also misses jobs that start and finish between checks.
 
 ### Connect to a scheduler
 
