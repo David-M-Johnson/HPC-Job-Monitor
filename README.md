@@ -1,54 +1,39 @@
-# HPC-Job-Monitor
+# HPC Job Monitor
 
-A Python GUI application to monitor HPC cluster jobs via SSH. Originally written for Imperial College London's cluster, and will require adaptation for other HPCs.
+I built this desktop monitor at Imperial College London to see which simulation jobs were running, which were waiting and which had left the queue. It reads `qstat` over SSH, looks up the working directory of each new job with `qstat -f`, and keeps the last known queue between sessions.
 
-This tool connects to a remote HPC login node and periodically checks job statuses with 'qstat' and 'qstat -f'. It displays active and finished jobs in an easy-to-read, color-coded interface. There are two version. The basic version, using Paramiko, and another version using an sshpass, which you will need if your HPC perfents authentication with Paramiko.
+### Try it offline
 
----
+```sh
+python3 job_monitor_local.py --demo
+python3 job_monitor_keyboard_interactive.py --demo
+python3 -m unittest -v test_monitor
+```
 
-## Features
+The demo and tests use only the Python standard library. Both launchers run the same fictional example without opening a socket, displaying notifications or reading previous jobs. With Tk installed, `python3 job_monitor_local.py --preview` also opens a read-only sample window.
 
-- Connects to HPC clusters using SSH (via [Paramiko](https://github.com/paramiko/paramiko)) or [sshpass](https://linux.die.net/man/1/sshpass#:~:text=sshpass%20is%20a%20utility%20designed,by%20an%20interactive%20keyboard%20user/.)
-- Periodically updates job status with customizable interval (no faster than 30 seconds)
-- Displays active jobs with color-coded statuses:
-  - **Green**: Running jobs
-  - **Orange**: Queued jobs
-  - **Red**: Other statuses
-  - **Blue**: Finished Jobs
-- The program will also store a 'history' of ongoing and finished jobs. This way, if the program terminates and restarts, it can pick up from where it left off; however, the program must at some point run while the job is active, otherwise it will never show up in the 'finished' jobs table.
+![Fictional jobs from the offline example](queue.svg)
 
----
+The key distinction is between an empty queue and a failed check. Here is the output from the demo.
 
-## Requirements
+```text
+Running: 2 active, 0 finished
+Unrecognized qstat header. Keeping the previous queue.
+Error: 2 active, 0 finished
+Empty: 0 active, 2 finished
+```
 
-- Python 3.6+
-- Paramiko or sshpass
-- Tkinter
+If SSH or the scheduler reports a failure, monitoring stops and the last valid queue stays intact. A successful empty result moves the previously observed jobs into history. “Finished” means the job left the queue. A failed or cancelled job can also disappear, and jobs that come and go between polls will be missed.
 
----
+### Connect to a scheduler
 
-## Installation
+Use only a login method and polling schedule allowed by your computing facility. The minimum interval in this app is 30 seconds. Each cycle makes one queue request and a separate lookup for each uncached job. Increase the interval if required and stop monitoring when you are done. Check the current [Imperial access instructions](https://icl-rcs-user-guide.readthedocs.io/en/latest/hpc/getting-started/using-ssh/) and your administrator’s guidance before using automated login.
 
-1. Clone the repository:
-   ```bash
-   git clone https://github.com/David-M-Johnson/HPC-Job-Monitor.git
-   cd HPC-Job-Monitor
+1. Use Python 3 with Tk. Check with `python3 -m tkinter`. For Windows notifications install `plyer`. macOS uses its built-in notification service.
+2. Verify the login host fingerprint against the facility's published key or with an administrator. Save the verified host in your SSH known hosts before connecting. Both launchers reject unknown or changed keys.
+3. For a persistent connection, install `paramiko` with `python3 -m pip install paramiko` and run `python3 job_monitor_local.py`. For the OpenSSH launcher, run `python3 job_monitor_keyboard_interactive.py`. Its optional single password prompt requires `sshpass` and reads from a pipe. It opens a connection per command. Neither launcher handles multi-step MFA.
+4. Enter the host and username. Use a password where permitted or leave it blank for configured key or agent authentication on systems that support it. Choose an interval, then select **Start Monitoring**. Select **Stop** to save history locally.
 
-## How to Use
-Note: job_monitor_local.py uses Paramiko and is slightly better, but for some HPCs, you will need to use sshpass, which is the other python file.
+The parser expects two header lines and columns separated by tabs or at least two spaces. The expected fields are job ID, class, name, status and an optional comment. Sites using other PBS formats or schedulers need a matching parser. Test a saved sample before relying on alerts.
 
-### Edit a few things in job_monitor_local.py or job_monitor_keyboard_interactive.py.
-1. See comments with the word "edit." Add your username and hostname in the proper places. If you typically SSH into your HPC with 'ssh username@hostname', put 'hostname' and 'username'.
-2. On the Imperial College HPC, the status of jobs is checked with 'qstat.' This may vary. Determine how to check job status on the HPC you are using. Search for all 7 instances of 'qstat' in job_monitor_local.py. Replace them all with your command. If necessary (very likely), change the way parsing is done based on what your queue status checker returns. The current program also runs 'qstat -f' to get the run folder. I wrote this to trim everything before username, but you may change this.
-4. Similarly, you may need to change the logic for status coloring.
-
-### Run program locally
-1. After getting job_monitor_local.py and the two .json files on your local computer, navigate to their directory in the command line.
-2. Run the program with 'python job_monitor_local.py'
-3. Note: Definitely do not put in a backdoor and send this to the IT team for widespread distribution.
-
-### Other Notes
-1. Note that the first update could take a minute because the program needs to SSH into a login node of your HPC. This is the most finicky part of the program. If you find any good solutions, please let me know!
-2. If you submit a job and it crashes before an update, it will not be shown in the "finished jobs" section.
-3. Your HPC may how firewalls or something to prevent you from doing ssh.connect() the way that I have done. You may have to find a work around.
-4. This program essentially "sits" on a login node. For very busy HPCs or ones that are closely monitored for irregular activity ... you might get a talking to.
+History stays in `current_jobs.json` and `finished_jobs.json` in the working directory. Use a private working directory per account and cluster. These files may contain job names, paths and scheduler comments. Keep them out of version control.

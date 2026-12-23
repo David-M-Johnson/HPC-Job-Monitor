@@ -1,6 +1,9 @@
-import tkinter as tk
-from tkinter import ttk, messagebox
+import sys
+import shlex
 import subprocess
+if __name__ != "__main__" or sys.argv[1:] != ["--demo"]:
+    import tkinter as tk
+    from tkinter import ttk, messagebox
 import threading
 import time
 import re
@@ -9,7 +12,7 @@ from datetime import datetime
 import os
 import platform
 
-if platform.system() == "Windows":
+if platform.system() == "Windows" and not (__name__ == "__main__" and sys.argv[1:] == ["--demo"]):
     from plyer import notification
 
 
@@ -136,26 +139,35 @@ class HPCJobMonitor:
                     pass
             self.finished_jobs.clear()
             self.previous_job_ids.clear()
+            self.job_info_cache.clear()
+            self.project_folder_cache.clear()
             self.update_tree([])
 
     def run_ssh_command(self, remote_command):
-        user = self.user_entry.get()
-        host = self.host_entry.get()
+        user = self.user_entry.get().strip()
+        host = self.host_entry.get().strip()
         password = self.pass_entry.get()
-
-        full_cmd = [
-            "sshpass", "-p", password,
-            "ssh", "-o", "StrictHostKeyChecking=no",
-            f"{user}@{host}", f"bash -l -c \"{remote_command}\""
-        ]
-
-        try:
-            result = subprocess.run(full_cmd, capture_output=True, text=True, timeout=30)
-            if result.returncode != 0:
-                raise Exception(result.stderr.strip())
-            return result.stdout
-        except Exception as e:
-            raise Exception(f"SSH command failed: {e}")
+        if not user or not host or host.startswith("-") or re.search(r"[\s@]", host):
+            raise ValueError("Enter a hostname and a separate username.")
+        command = ["ssh", "-n", "-o", "StrictHostKeyChecking=yes", "-l", user]
+        if password:
+            if "\n" in password or "\r" in password:
+                raise ValueError("The password must be a single line.")
+            # sshpass reads the password from a private pipe. Do not put it in argv.
+            command = ["sshpass", "-d", "0"] + command
+            options = {"input": password + "\n"}
+        else:
+            command += ["-o", "BatchMode=yes"]
+            options = {"stdin": subprocess.DEVNULL}
+        command += ["--", host, "bash -l -c " + shlex.quote(remote_command)]
+        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                universal_newlines=True, timeout=30, **options)
+        if result.returncode != 0:
+            raise RuntimeError(f"SSH or queue command failed (exit {result.returncode}). "
+                               "Check the host key, login and scheduler.")
+        if result.stderr.strip() and not result.stdout.strip():
+            raise RuntimeError("SSH returned a diagnostic without a queue. Check the connection.")
+        return result.stdout
 
     def run_qstat(self):
         return self.run_ssh_command("qstat")
@@ -163,8 +175,9 @@ class HPCJobMonitor:
     def get_project_folder(self, job_id):
         if job_id in self.project_folder_cache:
             return self.project_folder_cache[job_id]
-
-        output = self.run_ssh_command(f"qstat -f {job_id}")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.\[\]-]*", job_id):
+            raise ValueError("Unexpected scheduler job ID.")
+        output = self.run_ssh_command("qstat -f " + shlex.quote(job_id))
         match = re.search(r'PBS_O_WORKDIR=(.*)', output)
         if match:
             folder = match.group(1).strip()
@@ -180,12 +193,19 @@ class HPCJobMonitor:
     def parse_qstat(self, output):
         lines = output.strip().splitlines()
         jobs = []
-        if len(lines) < 3:
+        if not lines:
             return jobs
+        # Imperial-style tables start with two header lines. Reject a banner,
+        # an incomplete header or any malformed row instead of inferring exits.
+        if (len(lines) < 2 or not re.search(r"\bjob[ _-]*id\b", " ".join(lines[:2]), re.I)
+                or not (re.fullmatch(r"[-=+ |\t]+", lines[1]) or re.search(r"\bjob[ _-]*id\b", lines[1], re.I))):
+            raise ValueError("Unrecognized qstat header. Keeping the previous queue.")
         for line in lines[2:]:
-            parts = re.split(r'\s{2,}', line.strip())
-            if len(parts) < 5:
+            if not line.strip():
                 continue
+            parts = re.split(r"\s{2,}|\t+", line.strip())
+            if len(parts) < 4 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.\[\]-]*", parts[0]):
+                raise ValueError("Unrecognized qstat row. Keeping the previous queue.")
             job_id, job_class, job_name, status = parts[:4]
             comment = " ".join(parts[4:])
             project_folder = self.get_project_folder(job_id)
@@ -202,7 +222,9 @@ class HPCJobMonitor:
     def notify_job_finished(self, job):
         message = f"Job {job.get('Job ID', '')} finished ({job.get('Job Name', '')})"
         if platform.system() == "Darwin":
-            subprocess.call(['osascript', '-e', f'display notification "{message}" with title "HPC Job Monitor"'])
+            subprocess.call(["osascript", "-e", "on run argv", "-e",
+                             'display notification (item 1 of argv) with title "HPC Job Monitor"',
+                             "-e", "end run", "--", message])
         elif platform.system() == "Windows":
             notification.notify(title="HPC Job Monitor", message=message, timeout=5)
 
@@ -272,13 +294,17 @@ class HPCJobMonitor:
         self.root.after(0, gui_update)
 
     def monitor_loop(self):
-        while self.running:
+        worker = threading.current_thread()
+        while self.running and self.monitor_thread is worker:
             start_time = time.time()
             try:
                 output = self.run_qstat()
                 jobs = self.parse_qstat(output)
-                self.update_tree(jobs)
+                if self.running and self.monitor_thread is worker:
+                    self.update_tree(jobs)
             except Exception as e:
+                if not self.running or self.monitor_thread is not worker:
+                    return
                 self.show_error(f"Error: {e}")
                 self.stop_monitoring()
                 return
@@ -291,7 +317,8 @@ class HPCJobMonitor:
 
     def save_jobs_to_json(self):
         with open("current_jobs.json", "w") as f:
-            json.dump(list(self.job_info_cache.values()), f, indent=2)
+            json.dump([job for key, job in self.job_info_cache.items()
+                       if key in self.previous_job_ids], f, indent=2)
         with open("finished_jobs.json", "w") as f:
             json.dump(self.finished_jobs, f, indent=2)
 
@@ -307,7 +334,54 @@ class HPCJobMonitor:
                     self.job_info_cache[job["Job ID"]] = job
 
 
+
+def demo():
+    """Exercise the real parser and history transitions with no network, GUI or files."""
+    from unittest.mock import Mock
+    app = HPCJobMonitor.__new__(HPCJobMonitor)
+    app.root = Mock()
+    app.previous_job_ids, app.finished_jobs, app.job_info_cache = set(), [], {}
+    app.project_folder_cache = {"101.demo": "wave", "102.demo": "grid"}
+    app.notify_job_finished = Mock()
+    header = "Job ID    Class    Job Name    Status    Comment\n" + "-" * 54 + "\n"
+    rows = "101.demo  batch    wave-01     Running   300 seconds\n102.demo  short    grid-02     Queued    Waiting"
+    for label, output in (("Running", header + rows), ("Error", "Scheduler unavailable"),
+                          ("Empty", header)):
+        try:
+            app.update_tree(app.parse_qstat(output))
+        except ValueError as exc:
+            print(exc)
+        print(f"{label}: {len(app.previous_job_ids)} active, {len(app.finished_jobs)} finished")
+    return app
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--demo"]:
+        demo()
+        sys.exit(0)
     root = tk.Tk()
-    app = HPCJobMonitor(root)
+    if sys.argv[1:] == ["--preview"]:
+        # Isolated view. Never read or update a user's saved queue.
+        app = HPCJobMonitor.__new__(HPCJobMonitor)
+        app.load_jobs_from_json = lambda: None
+        app.notify_job_finished = lambda job: None
+        app.start_monitoring = app.stop_monitoring = app.clear_history = lambda: None
+        app.__init__(root)
+        app.root.title("HPC Job Monitor • Offline preview")
+        app.host_entry.delete(0, "end")
+        app.host_entry.insert(0, "compute.example")
+        app.user_entry.delete(0, "end")
+        app.user_entry.insert(0, "demo")
+        for widget in (app.host_entry, app.user_entry, app.pass_entry,
+                       app.interval_entry, app.start_button):
+            widget.config(state="disabled")
+        app.tree.config(height=4)
+        app.finished_tree.config(height=3)
+        app.project_folder_cache = {"101.demo": "wave", "102.demo": "grid", "100.demo": "wave"}
+        header = "Job ID    Class    Job Name    Status    Comment\n" + "-" * 54 + "\n"
+        rows = "101.demo  batch    wave-01     Running   300 seconds\n102.demo  short    grid-02     Queued    Waiting"
+        app.update_tree(app.parse_qstat(header + rows + "\n100.demo  batch    wave-00     Running   20 seconds"))
+        app.update_tree(app.parse_qstat(header + rows))
+    else:
+        app = HPCJobMonitor(root)
     root.mainloop()

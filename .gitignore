@@ -1,0 +1,5 @@
+__pycache__/
+*.py[cod]
+current_jobs.json
+finished_jobs.json
+.DS_Store

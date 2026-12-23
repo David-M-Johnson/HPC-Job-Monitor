@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 182" width="860" height="182" role="img">
+  <title>Offline example with two fictional PBS jobs</title>
+  <rect width="860" height="182" rx="10" fill="#111b28"/>
+  <g font-family="system-ui, sans-serif" font-size="14" fill="#c1cee2">
+    <text x="22" y="30" font-weight="600" fill="white" font-size="17">HPC Job Monitor</text>
+    <text x="836" y="30" text-anchor="end">Offline example · compute.example</text>
+    <text x="22" y="68">Job ID</text><text x="156" y="68">Project folder</text><text x="322" y="68">Comment</text><text x="492" y="68">Job name</text><text x="628" y="68">Class</text><text x="736" y="68">Status</text>
+  </g>
+  <path stroke="#334458" d="M20 82H840M20 126H840"/>
+  <g font-family="Menlo,monospace" font-size="15" fill="#e0eaf9">
+    <text x="22" y="110">101.demo</text><text x="156" y="110">wave</text><text x="322" y="110">300 seconds</text><text x="492" y="110">wave-01</text><text x="628" y="110">batch</text><text x="736" y="110" fill="#73e0a2">Running</text>
+    <text x="22" y="154">102.demo</text><text x="156" y="154">grid</text><text x="322" y="154">Waiting</text><text x="492" y="154">grid-02</text><text x="628" y="154">short</text><text x="736" y="154" fill="#ffcb73">Queued</text>
+  </g>
+</svg>
