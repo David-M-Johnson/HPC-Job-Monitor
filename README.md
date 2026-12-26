@@ -2,7 +2,7 @@
 
 In June 2025, while I was at Imperial College London, I ran simulations on the college’s computing cluster. To see whether a simulation had started, I’d log in over SSH and run `qstat`. Once the job left the queue, it disappeared from that list altogether.
 
-I wrote this desktop app so I could leave it running while I worked on something else. It shows me which jobs are queued, which are running and which have left the queue. I use `qstat -f` to get the directory I launched each job from, which is particularly useful when several runs have the same name.
+I wrote this desktop app so I could leave it running while I worked on something else. It shows me which jobs are queued, which are running and which have left the queue. I use `qstat -f` to get the directory I launched each job from, which is useful when several runs have the same name.
 
 ### Try it offline
 
